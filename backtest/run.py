@@ -1,6 +1,7 @@
 """Бэктест: python3 backtest/run.py --start 2024-01-01 --end 2026-12-01
 
-По умолчанию: BTCUSDT, 5M, фьючерсы Binance, цель 3R, окно 288 свечей,
+По умолчанию: сигналы QCISD Confirm индикатора cd_Quarterly_cycles (BTCUSDT + пары ETHUSDT, ADAUSDT),
+5M, фьючерсы Binance, цель 3R, окно 288 свечей,
 издержки = комиссия Binance 0.10% за круг (тейкер 0.05% × 2) — можно добавить пункты (--fee-points 22).
 Первые 70% периода — обучение (train), последние 30% — проверка (test).
 """
@@ -14,7 +15,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from data import INTERVAL_MS, SOURCES, iso, load, load_csv, check_gaps  # noqa: E402
 from engine import Costs, simulate, split_by_time, stats  # noqa: E402
-from strategies import placeholder_breakout, signals_from_csv  # noqa: E402
+from strategies import placeholder_breakout, signals_from_csv, qcisd_signals, green_light  # noqa: E402
+from qcisd import qcisd_events  # noqa: E402
 
 
 def fmt_row(name: str, st) -> str:
@@ -35,8 +37,12 @@ def main(argv=None) -> int:
     p.add_argument("--end", help="конец, напр. 2026-12-01")
     p.add_argument("--market", default="futures", choices=SOURCES)
     p.add_argument("--bars", help="готовый CSV свечей (t,o,h,l,c,v) вместо загрузки")
-    p.add_argument("--signals", help="CSV сигналов (time,side[,entry,stop,tag]); без него — ЗАГЛУШКА-пробой")
-    p.add_argument("--no-filters", action="store_true", help="заглушка без фильтров светофора")
+    p.add_argument("--strategy", default="qcisd", choices=["qcisd", "placeholder"])
+    p.add_argument("--pairs", default="ETHUSDT,ADAUSDT", help="пары для SSMT в порядке индикатора")
+    p.add_argument("--event", default="confirm", choices=["confirm", "retest"], help="какое событие QCISD — вход")
+    p.add_argument("--tz", type=float, default=-4, help="часовой пояс индикатора, ч (по умолч. UTC-4)")
+    p.add_argument("--signals", help="CSV сигналов (time,side[,entry,stop,tag]) вместо расчёта")
+    p.add_argument("--no-filters", action="store_true", help="не применять «зелёный светофор»")
     p.add_argument("--target-r", type=float, default=3.0)
     p.add_argument("--max-bars", type=int, default=288)
     p.add_argument("--fee-pct", type=float, default=0.10, help="комиссия за круг, %% от цены (по умолч. 0.10)")
@@ -57,6 +63,17 @@ def main(argv=None) -> int:
     if a.signals:
         sigs = signals_from_csv(bars, a.signals)
         src = f"сигналы из {a.signals}"
+    elif a.strategy == "qcisd":
+        pairs = {}
+        for ps in a.pairs.split(","):
+            pairs[ps] = load_csv(a.bars.replace(a.symbol, ps)) if a.bars else load(ps, a.interval, a.start, a.end, a.market)
+        ev = qcisd_events(bars, pairs, a.interval, tz_offset_h=a.tz)
+        sigs = qcisd_signals(bars, ev, a.event)
+        n_hp = sum(s.tag.startswith("HP") for s in sigs)
+        src = f"QCISD {a.event} (пары {a.pairs}; из них HP {n_hp})"
+        if not a.no_filters:
+            sigs = green_light(bars, sigs)
+            src += " + зелёный светофор"
     else:
         sigs = placeholder_breakout(bars, use_filters=not a.no_filters)
         src = "ЗАГЛУШКА (пробой 20 свечей" + ("" if a.no_filters else " + фильтры светофора") + ") — это НЕ индикатор QCISD"
@@ -76,10 +93,16 @@ def main(argv=None) -> int:
         print(fmt_row(name, stats(tt)))
     st = stats(trades)
     print(f"\nВыходы: {st.reasons}")
+    print("\nЧувствительность к издержкам (ожидание в R: обучение / проверка):")
+    for label, cc in (("без издержек", Costs()), ("5 п.", Costs(points=5)), ("10 п.", Costs(points=10)),
+                      ("22 п. (PU Prime)", Costs(points=22)), ("Binance 0.10%", Costs(pct=0.10)), ("Binance 0.04% (мейкер)", Costs(pct=0.04))):
+        tt = simulate(bars, sigs, a.target_r, a.max_bars, cc)
+        tr_, te_ = split_by_time(tt, bars, split_ms)
+        print(f"  {label:<24} {stats(tr_).expectancy_r:+.3f} / {stats(te_).expectancy_r:+.3f}")
     for name, tt in (("обучении", train), ("проверке", test)):
         if len(tt) < 20:
             print(f"! На {name} меньше 20 сделок — выводы делать нельзя")
-    if not a.signals:
+    if not a.signals and a.strategy == "placeholder":
         print("! Это прогон ЗАГЛУШКИ: цифры показывают, что движок работает, а не качество индикатора.")
 
     if a.trades_csv:

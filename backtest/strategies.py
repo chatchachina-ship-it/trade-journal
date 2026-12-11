@@ -3,9 +3,10 @@
 Сигнал = свеча, на закрытии которой мы входим: направление, вход, стоп.
 Цель задаётся в движке кратной риску (1R, 2R, 3R), как уровни −1/−2/−3 Фибоначчи у индикатора.
 
-ВНИМАНИЕ: логики линии QCISD индикатора cd_Quarterly_cycles в репозитории нет. Поэтому здесь два пути:
-1. signals_from_csv — подать готовые сигналы (например, выгрузку оповещений TradingView). Это честный путь.
-2. placeholder_breakout — ЗАГЛУШКА-ДОГАДКА, чтобы движок было на чём проверить. Это НЕ индикатор пользователя.
+Источники сигналов:
+1. qcisd_signals — сигналы QCISD, пересчитанные из Pine-кода индикатора (см. qcisd.py);
+2. signals_from_csv — готовые сигналы (например, выгрузка оповещений TradingView), чтобы сверить перенос;
+3. placeholder_breakout — простая заглушка-пробой для проверки движка. Это НЕ индикатор.
 """
 from __future__ import annotations
 
@@ -122,4 +123,40 @@ def signals_from_csv(bars: list[Bar], path: str) -> list[Signal]:
             out.append(Signal(i, side, entry, stop, row.get("tag", "") or ""))
     if missing:
         print(f"! {missing} сигналов не нашли свою свечу в истории (другой таймфрейм или период?) — пропущены")
+    return sorted(out, key=lambda s: s.i)
+
+
+def green_light(bars: list[Bar], sigs: list[Signal], min_stop: float = 70, max_stop: float = 200,
+                drop_hp: bool = True) -> list[Signal]:
+    """«Зелёный светофор» из заметок (версия 23.09.2026): цена по нужную сторону EMA50, тренд 4ч туда же,
+    стоп 70–200 пунктов, сигнал не HP. ДОГАДКА: EMA50 и тренд считаются на том же графике; как точно
+    это сделано в копии индикатора — сверить."""
+    e50 = ema_series([b.c for b in bars], 50)
+    tr = trend_4h(bars)
+    out = []
+    for s in sigs:
+        risk = abs(s.entry - s.stop)
+        if e50[s.i] is None or (bars[s.i].c - e50[s.i]) * s.side <= 0:
+            continue
+        if tr(s.i) != s.side or not (min_stop <= risk <= max_stop):
+            continue
+        if drop_hp and s.tag.startswith("HP"):
+            continue
+        out.append(s)
+    return out
+
+
+def qcisd_signals(bars: list[Bar], events, kind: str = "confirm") -> list[Signal]:
+    """События QCISD -> сигналы. Вход на закрытии свечи события, стоп за её минимумом/максимумом
+    (точка 1 Фибоначчи), как в оповещениях индикатора. Несколько событий на одной свече в одну сторону — один сигнал."""
+    seen, out = set(), []
+    for e in events:
+        if e.kind != kind or (e.i, e.dir) in seen:
+            continue
+        seen.add((e.i, e.dir))
+        b = bars[e.i]
+        stop = b.l if e.dir > 0 else b.h
+        if abs(b.c - stop) <= 0:
+            continue
+        out.append(Signal(e.i, e.dir, b.c, stop, ("HP-" if e.hp else "") + e.pair))
     return sorted(out, key=lambda s: s.i)
