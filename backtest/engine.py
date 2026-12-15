@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Callable, Optional
 
 from data import Bar
 from strategies import Signal
@@ -35,7 +36,10 @@ class Trade:
 
 
 def simulate(bars: list[Bar], signals: list[Signal], target_r: float = 3.0, max_bars: int = 288,
-             costs: Costs = Costs(), one_at_a_time: bool = True) -> list[Trade]:
+             costs: Costs = Costs(), one_at_a_time: bool = True,
+             extra_cost: Optional[Callable[[Signal, int], float]] = None) -> list[Trade]:
+    """extra_cost(сигнал, индекс свечи выхода) -> издержки сделки в единицах цены сверх `costs`
+    (например, спред и своп брокера из broker.py)."""
     trades: list[Trade] = []
     busy_until = -1
     for s in signals:
@@ -66,7 +70,7 @@ def simulate(bars: list[Bar], signals: list[Signal], target_r: float = 3.0, max_
             exit_i, exit_price = last, bars[last].c
             reason = "time" if last == s.i + max_bars else "end"
         gross = s.side * (exit_price - s.entry)
-        net = gross - costs.of(s.entry)
+        net = gross - costs.of(s.entry) - (extra_cost(s, exit_i) if extra_cost else 0.0)
         trades.append(Trade(s, exit_i, exit_price, reason, net / risk, gross / risk))
         busy_until = exit_i
     return trades

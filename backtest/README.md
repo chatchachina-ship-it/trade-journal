@@ -2,6 +2,19 @@
 
 Только стандартная библиотека Python 3.10+. Свечи — фьючерсы Binance (тот же источник, что в `supabase/functions/analyst/market.ts`), кэшируются в `backtest/data/` (не в git).
 
+## Под ваш счёт PU Prime (MetaTrader 5)
+
+1. В MT5 откройте график BTCUSD, перетащите на него скрипт `mt5/ExportForBacktest.mq5` (Навигатор → Скрипты).
+   Скрипт только читает: пишет свечи со спредом и условия символа (своп, размер пункта, комиссия по вашим сделкам)
+   в `MQL5/Files` (Файл → Открыть каталог данных).
+2. Положите оба файла в `backtest/data/` и запустите:
+   `python3 backtest/run.py --broker-bars backtest/data/backtest_BTCUSD_M5.csv --broker-spec backtest/data/backtest_BTCUSD_spec.txt`
+
+Время сервера переводится в UTC по правилу «UTC+2 зимой, UTC+3 летом США» и сверяется со свечами Binance.
+В конце отчёта — таблицы по размеру стопа: где стратегия переживает издержки.
+
+## Команды
+
 ```bash
 python3 -m unittest discover backtest/tests                         # проверки движка
 python3 backtest/run.py --start 2024-01-01 --end 2026-12-01         # заглушка-стратегия
