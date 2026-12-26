@@ -1,0 +1,9 @@
+{
+  "name": "Стоп не ближе $1000",
+  "description": "Сигналы QCISD Confirm с «зелёным светофором» без ограничения размера стопа свечи; стоп переносится так, чтобы он был не ближе $1000 от входа. Цель 3R, окно сутки. Найдена в прогоне 16.12.2026 как единственная строка в плюсе на обеих частях периода.",
+  "signals": {"event": "confirm", "pairs": "ETHUSDT,ADAUSDT", "tz": -4},
+  "filter": {"green_light": true, "keep_hp": false, "min_stop": 0, "max_stop": null, "sides": "both", "hours_utc": null},
+  "stop": {"min_distance": 1000},
+  "target_r": 3.0,
+  "max_bars": 288
+}

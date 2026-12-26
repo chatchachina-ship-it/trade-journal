@@ -5,3 +5,5 @@ xcuserdata/
 .testenv/
 *.ex5
 .claude/
+backtest/data/
+__pycache__/
